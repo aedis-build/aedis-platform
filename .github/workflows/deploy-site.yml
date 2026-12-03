@@ -277,7 +277,7 @@ jobs:
             echo "**Sem atestação de proveniência** (attestation: false): o pacote não é atestado e o deploy não verifica proveniência, só o SHA-256 dentro deste run." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: SBOM (syft, SPDX) das dependências que construíram o site
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: ${{ steps.install.outputs.dir }}
           format: spdx-json

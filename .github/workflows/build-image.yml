@@ -100,13 +100,13 @@ jobs:
 
       - name: Credenciais AWS (OIDC)
         if: inputs.registry == 'ecr'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ inputs.aws-role-arn }}
           aws-region: ${{ inputs.aws-region }}
       - name: Login ECR
         if: inputs.registry == 'ecr'
-        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
       - name: Login Azure (OIDC)
         if: inputs.registry == 'acr'
@@ -153,7 +153,7 @@ jobs:
           curl -sSL "https://github.com/aquasecurity/trivy/releases/download/v${VER}/trivy_${VER}_Linux-64bit.tar.gz" | sudo tar -xz -C /usr/local/bin trivy
           trivy image --quiet --severity "$SEVERITY" --exit-code 1 --ignore-unfixed "$IMAGE@$DIGEST"
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: inputs.push
       - name: Assinar (cosign keyless)
         if: inputs.push
@@ -164,7 +164,7 @@ jobs:
 
       - name: SBOM (syft, SPDX)
         if: inputs.push
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
           format: spdx-json
