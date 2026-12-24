@@ -22,7 +22,7 @@ SHA, as entradas e, quando a ferramenta é dela (Sonar), o job que a roda.
 | Imagens | GHCR; o mesmo digest promovido entre ambientes | GHCR ou Azure Container Registry; promoção do mesmo digest por padrão, rebuild por ambiente como modo suportado com reprodutibilidade verificada |
 | Repositório | um projeto na raiz | monorepo: matriz por caminho alterado e `working-directory` |
 | SAST | Semgrep + regras Aedis em `ubuntu-latest` | SonarQube on-premise com action própria; só esse job em runner self-hosted |
-| DAST | ZAP baseline por `dast-start` | o mesmo; a empresa não tem DAST próprio, a action serve, com o padrão por tipo de app documentado |
+| DAST | ZAP baseline por `dast-start`; opt-in: `dast-openapi` (URL ou arquivo do contrato) troca o baseline pelo ZAP API scan, que é varredura ativa (envia POST, PUT e DELETE: só contra dependências descartáveis); com `dast-auth: session`, o `dast-login-command` faz o login no próprio job e imprime os cabeçalhos e cookies em JSON (sem credencial no comando; login que falha não reprova, a varredura roda sem autenticação) | o mesmo; a empresa não tem DAST próprio, a action serve, com o padrão por tipo de app documentado |
 | Deploy | Cloudflare (sites) ou Kubernetes com ArgoCD | Kubernetes para front e back (`type: ssr` para o Node SSR) e Azure Container Apps |
 | Runners | `ubuntu-latest` | `ubuntu-latest` em tudo; a exceção única é o job do Sonar, que precisa alcançar a rede on-premise |
 
