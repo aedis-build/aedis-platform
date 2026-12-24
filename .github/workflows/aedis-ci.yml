@@ -70,6 +70,18 @@ on:
         description: Risco mínimo que reprova o DAST (High ou Medium)
         type: string
         default: High
+      dast-openapi:
+        description: Contrato OpenAPI da app servida, em http://localhost:8080 ou num arquivo do repositório (com dast-auth session, a sessão acompanha o download de uma URL). Troca o ZAP baseline pelo ZAP API scan, varredura ativa. Vazio = baseline.
+        type: string
+        default: ""
+      dast-auth:
+        description: Autenticação do DAST, none ou session (session usa os cabeçalhos e cookies impressos pelo dast-login-command; login que falha não reprova, a varredura roda sem autenticação e o dast-summary traz authenticated false)
+        type: string
+        default: none
+      dast-login-command:
+        description: 'Só com dast-auth session: comando que faz login na app servida e imprime {"headers": {...}, "cookies": {...}} em JSON no stdout. O comando aparece no log: nunca escreva credencial nele, use um usuário de teste criado no próprio job'
+        type: string
+        default: ""
       check-scripts:
         description: Scripts pnpm rodados em sequência no job check, separados por espaço (ex. "typecheck build"). Vazio = sem o job (node)
         type: string
@@ -260,7 +272,8 @@ jobs:
           summary-name: sca-summary
           sarif-upload: ${{ inputs.code-scanning && 'true' || 'false' }}
 
-  # DAST (ZAP baseline) contra a app servida pelo comando dast-start; aceites em dast-accept.yaml do repositório.
+  # DAST (ZAP baseline, ou ZAP API scan com `dast-openapi`) contra a app servida pelo comando dast-start; aceites em
+  # dast-accept.yaml do repositório. Com `dast-auth: session`, o `dast-login-command` roda neste job, como o dast-start.
   dast:
     if: inputs.dast-start != '' && github.event_name != 'schedule'
     name: DAST
@@ -284,6 +297,19 @@ jobs:
           cache: pnpm
       - if: inputs.language == 'node'
         run: pnpm install --frozen-lockfile
+      # client-credentials fica de fora: pediria um secret novo no workflow_call.
+      - name: Conferir dast-auth
+        env:
+          AUTH: ${{ inputs.dast-auth }}
+          HAS_LOGIN: ${{ inputs.dast-login-command != '' }}
+        run: |
+          set -euo pipefail
+          case "$AUTH:$HAS_LOGIN" in
+            none:false|session:true) ;;
+            none:true) echo "::error::dast-login-command só vale com dast-auth session"; exit 1 ;;
+            session:false) echo "::error::dast-auth session exige dast-login-command"; exit 1 ;;
+            *) echo "::error::dast-auth aceita none ou session"; exit 1 ;;
+          esac
       - name: Subir a app
         env:
           DAST_START: ${{ inputs.dast-start }}
@@ -295,3 +321,6 @@ jobs:
         with:
           target-url: http://localhost:8080/
           fail-on: ${{ inputs.dast-fail-on }}
+          openapi: ${{ inputs.dast-openapi }}
+          auth: ${{ inputs.dast-auth }}
+          login-command: ${{ inputs.dast-login-command }}
