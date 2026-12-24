@@ -221,6 +221,7 @@ jobs:
           persist-credentials: false
       - run: pipx run reuse==5.0.2 lint
       - run: python3 scripts/release-notes.py --self-test
+      - run: bash scripts/test-site-smoke.sh
 
   # Os contextos github.job_workflow_* chegam vazios a um reutilizável chamado de outro repositório (sonda em
   # aedis-conformance#1), por isso o checkout da plataforma cai na tag v1, que tem de apontar para uma release.
