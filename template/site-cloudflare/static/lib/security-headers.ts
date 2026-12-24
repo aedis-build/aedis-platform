@@ -16,7 +16,9 @@ export type SecurityHeadersOptions = {
 /**
  * HTTP response headers for an app built with Aedis UI: a strict CSP (no inline script beyond the hashed ones, no
  * eval, no plugins, no framing, forms only to this origin), HSTS, no MIME sniffing, no referrer leak, no powerful
- * browser features and no caching of pages. Written to the Cloudflare `_headers` file by scripts/headers.ts.
+ * browser features and a short public cache for pages: a static export has no per-user data and its CSP uses
+ * hashes, not a nonce. Never `no-transform`, which makes Cloudflare skip compression. Written to the Cloudflare
+ * `_headers` file by scripts/headers.ts.
  */
 export function securityHeaders({ hashes, connectSrc = [], imgSrc = [], frameAncestors = [] }: SecurityHeadersOptions): Record<string, string> {
   const csp = [
@@ -42,6 +44,6 @@ export function securityHeaders({ hashes, connectSrc = [], imgSrc = [], frameAnc
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
-    "Cache-Control": "no-store",
+    "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
   };
 }

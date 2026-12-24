@@ -11,8 +11,9 @@
 # build do GitHub) atende SLSA Build L3. O job de deploy baixa o pacote, verifica a atestação exigindo que ela tenha
 # saído deste workflow e publica exatamente aqueles bytes pela action do provedor, pinada por SHA
 # (aedis-build/aedis-deploy-cloudflare): verificação do token, lint do wrangler.jsonc, orçamento do bundle, segredos
-# de runtime por stdin. Depois, o smoke test (action aedis-dast no modo edge + 200 em `/` e no health path); com
-# `percentage` < 100 e smoke falho, a versão anterior volta a 100 %. Qualquer pessoa confere o que está no ar:
+# de runtime por stdin. Depois, o smoke test (action aedis-dast no modo edge + 200 em `/` e no health path, e o HTML
+# de `/` comprimido); com `percentage` < 100 e smoke falho, a versão anterior volta a 100 %. Qualquer pessoa confere o
+# que está no ar:
 #   gh attestation verify <name>.tgz -R <org>/<repo> --signer-workflow aedis-build/aedis-platform/.github/workflows/deploy-site.yml
 #
 # Modos, decididos pelo evento:
@@ -390,8 +391,9 @@ jobs:
           secrets-json: ${{ secrets.RUNTIME_SECRETS || '{}' }}
           percentage: ${{ needs.plan.outputs.mode == 'preview' && 100 || inputs.percentage }}
           preview-alias: ${{ needs.plan.outputs.alias }}
-      # A URL do site a partir do runner: 200 em / e no health path, CSP com nonce ou hashes, HSTS e nosniff. O
-      # cabeçalho SMOKE_HEADER (regra de skip do WAF) vai ao curl por um config no stdin, nunca como argumento.
+      # A URL do site a partir do runner: 200 em / e no health path, CSP com nonce ou hashes, HSTS e nosniff, e o
+      # HTML de / comprimido (br ou gzip) e sem no-transform no Cache-Control. O cabeçalho SMOKE_HEADER (regra de skip
+      # do WAF) vai ao curl por um config no stdin, nunca como argumento.
       - name: Smoke test (status e cabeçalhos)
         id: smoke-http
         if: steps.publish.outcome == 'success' && needs.plan.outputs.mode == 'deploy' && inputs.smoke
@@ -403,7 +405,7 @@ jobs:
           set -uo pipefail
           [ -n "$URL" ] || { echo "::error::sem url para o smoke test: passe url ou declare um custom domain"; exit 1; }
           base="${URL%/}"; errors=0
-          get() { { echo 'silent'; echo 'show-error'; echo 'location'; echo 'max-time = 30'; [ -z "$SMOKE_HEADER" ] || printf 'header = "%s"\n' "$SMOKE_HEADER"; } \
+          get() { { echo 'silent'; echo 'show-error'; echo 'location'; echo 'max-time = 30'; [ -z "$SMOKE_HEADER" ] || printf 'header = "%s"\n' "$SMOKE_HEADER"; [ -z "${3:-}" ] || printf 'header = "%s"\n' "$3"; } \
                     | curl -K - -o /dev/null -D "$2" -w '%{http_code}' "$1" 2>/dev/null || true; }
           err() { echo "::error::$1"; errors=$((errors + 1)); }
           for path in / ${HEALTH:+"$HEALTH"}; do
@@ -418,6 +420,17 @@ jobs:
           [ -z "$csp" ] || grep -qE "'(nonce-|sha(256|384|512)-)" <<< "$csp" || err "a CSP de $base/ não usa nonce nem hashes"
           grep -q '^strict-transport-security:' <<< "$h" || err "sem Strict-Transport-Security em $base/"
           grep -qE '^x-content-type-options: *nosniff' <<< "$h" || err "sem X-Content-Type-Options: nosniff em $base/"
+          # Compressão: pede br ou gzip e olha só os cabeçalhos da última resposta (o dump traz os redirects antes).
+          : > "$RUNNER_TEMP/smoke.enc.headers"
+          code="$(get "$base/" "$RUNNER_TEMP/smoke.enc.headers" 'Accept-Encoding: br, gzip')"
+          echo "GET $base/ (Accept-Encoding: br, gzip) -> $code"
+          e="$(tr -d '\r' < "$RUNNER_TEMP/smoke.enc.headers" | tr '[:upper:]' '[:lower:]' | awk 'BEGIN { RS = "" } { last = $0 } END { print last }')"
+          if [ "$code" != 200 ]; then
+            err "GET $base/ com Accept-Encoding respondeu $code, esperado 200"
+          else
+            grep -qE '^content-encoding:.*(br|gzip)' <<< "$e" || err "o HTML de $base/ não veio comprimido (Content-Encoding ausente)"
+            ! grep -qE '^cache-control:.*no-transform' <<< "$e" || err "Cache-Control de $base/ tem no-transform: a Cloudflare não comprime a resposta"
+          fi
           exit $((errors > 0))
       - name: Smoke test (aedis-dast, modo edge)
         id: smoke-dast
