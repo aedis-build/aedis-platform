@@ -23,6 +23,12 @@ describe("securityHeaders", () => {
     expect(headers["X-Frame-Options"]).toBe("SAMEORIGIN");
   });
 
+  it("páginas com cache público curto e nenhum cabeçalho com no-transform (a Cloudflare deixaria de comprimir)", () => {
+    const headers = securityHeaders({ hashes: [] });
+    expect(headers["Cache-Control"]).toBe("public, max-age=3600, stale-while-revalidate=86400");
+    for (const value of Object.values(headers)) expect(value).not.toContain("no-transform");
+  });
+
   it("origens extras entram só na diretiva pedida (propriedade, fast-check)", () => {
     const origin = fc.webUrl({ validSchemes: ["https"] }).map((u) => new URL(u).origin);
     fc.assert(

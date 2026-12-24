@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.6",
+  "browserslist": ["baseline widely available"],
   "scripts": {
     "dev": "next dev",
     "build": "next build",

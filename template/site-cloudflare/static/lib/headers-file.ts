@@ -18,7 +18,7 @@ export function headersFile(pages: string[]): string {
   return [
     "/*",
     ...Object.entries(securityHeaders({ hashes })).map(([name, value]) => `  ${name}: ${value}`),
-    // Os assets do build têm hash no nome e nunca mudam: mantêm os cabeçalhos, com cache longo no lugar de no-store.
+    // Os assets do build têm hash no nome e nunca mudam: mantêm os cabeçalhos, com cache longo no lugar do cache curto das páginas.
     "/_next/static/*",
     "  ! Cache-Control",
     "  Cache-Control: public, max-age=31536000, immutable",
