@@ -12,7 +12,9 @@
 # saído deste workflow e publica exatamente aqueles bytes pela action do provedor, pinada por SHA
 # (aedis-build/aedis-deploy-cloudflare): verificação do token, lint do wrangler.jsonc, orçamento do bundle, segredos
 # de runtime por stdin. Depois, o smoke test (action aedis-dast no modo edge + 200 em `/` e no health path); com
-# `percentage` < 100 e smoke falho, a versão anterior volta a 100 %. Qualquer pessoa confere o que está no ar:
+# `percentage` < 100 e smoke falho, a versão anterior volta a 100 %. Com `smoke-script`, um job à parte roda depois o
+# smoke test do próprio repositório (um script do package.json, com SMOKE_URL) contra a URL publicada, sem segredos.
+# Qualquer pessoa confere o que está no ar:
 #   gh attestation verify <name>.tgz -R <org>/<repo> --signer-workflow aedis-build/aedis-platform/.github/workflows/deploy-site.yml
 #
 # Modos, decididos pelo evento:
@@ -108,6 +110,10 @@ on:
         description: Smoke test depois do deploy (aedis-dast no modo edge + 200 em / e no health-path)
         type: boolean
         default: true
+      smoke-script:
+        description: Script do package.json rodado depois do deploy ou do preview, com SMOKE_URL na URL publicada (ex. test:smoke); falha reprova o run. Vazio = não roda
+        type: string
+        default: ""
       rollback-version-id:
         description: Rollback para esta versão (workflow_dispatch), depois de verificar a atestação do pacote dela
         type: string
@@ -475,6 +481,76 @@ jobs:
           else
             gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" > /dev/null
           fi
+
+  # Smoke test do repositório contra o que acabou de ser publicado. Job à parte de propósito: aqui roda código do
+  # caller, e o job `deploy` tem o environment com o token do provedor. Este não tem environment, segredo nem
+  # id-token (o SMOKE_HEADER não chega aqui: num site com desafio de bot o script pode levar 403). Não restaura nem
+  # grava o cache do pnpm; isso não é barreira contra código hostil do caller, que já roda no job de build. Não desfaz
+  # o deploy: o rollback do rollout parcial olha só os smokes da plataforma. O timeout existe porque um script
+  # pendurado seguraria a fila de um caller com `concurrency` no workflow (o próximo deploy e o rollback); cancelar
+  # o run nesta fase é seguro, o job `deploy` já terminou.
+  smoke-script:
+    name: Smoke test do repositório
+    needs: [plan, deploy]
+    if: >-
+      inputs.smoke-script != ''
+      && (needs.plan.outputs.mode == 'deploy' || needs.plan.outputs.mode == 'preview')
+      && (needs.deploy.outputs.url != '' || needs.deploy.outputs.preview-url != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Onde instalar
+        id: install
+        env:
+          WD: ${{ inputs.working-directory }}
+        run: |
+          if [ -f "$WD/pnpm-lock.yaml" ]; then echo "dir=$WD" >> "$GITHUB_OUTPUT"; else echo "dir=." >> "$GITHUB_OUTPUT"; fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ steps.install.outputs.dir }}/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - run: pnpm install --frozen-lockfile
+        working-directory: ${{ steps.install.outputs.dir }}
+      - name: Navegador do Playwright (se o package.json de working-directory declara @playwright/test)
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          if grep -q '"@playwright/test"' package.json; then pnpm exec playwright install --with-deps chromium; fi
+      # Espera a URL responder 200 (até 10 tentativas) e roda o script até 3 vezes; a última falha decide. O 200 não
+      # prova que a borda já serve a versão nova, e com `percentage` < 100 o script vê a mistura das duas versões.
+      # Sem 200 o script roda mesmo assim e é ele que julga.
+      - name: Smoke test (script do repositório)
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          SMOKE_URL: ${{ needs.plan.outputs.mode == 'preview' && needs.deploy.outputs.preview-url || inputs.url || needs.deploy.outputs.url }}
+          SCRIPT: ${{ inputs.smoke-script }}
+        run: |
+          set -uo pipefail
+          [ -n "$SMOKE_URL" ] || { echo "::error::sem URL para o smoke-script: passe url ou declare um custom domain"; exit 1; }
+          code=000
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            code="$(curl -sS -L --max-time 30 -o /dev/null -w '%{http_code}' "$SMOKE_URL" 2>/dev/null || true)"
+            echo "GET $SMOKE_URL -> $code (tentativa $attempt de 10)"
+            [ "$code" != 200 ] || break
+            [ "$attempt" = 10 ] || sleep 15
+          done
+          [ "$code" = 200 ] || echo "::warning::$SMOKE_URL não respondeu 200 ao runner (último: $code); o script roda assim mesmo"
+          for attempt in 1 2 3; do
+            echo "::group::pnpm run $SCRIPT (tentativa $attempt de 3)"
+            rc=0; pnpm run "$SCRIPT" || rc=$?
+            echo "::endgroup::"
+            [ "$rc" != 0 ] || exit 0
+            [ "$attempt" = 3 ] || sleep 30
+          done
+          echo "::error::smoke-script $SCRIPT falhou nas 3 tentativas (último código: $rc)"
+          exit 1
 
   # Rollback por workflow_dispatch: a versão só volta ao ar se o pacote que a gerou (o artefato do run cujo id está
   # na mensagem da versão) tem atestação válida deste workflow. Dentro da retenção de artefatos do repositório.
