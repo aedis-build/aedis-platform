@@ -3,8 +3,10 @@
 # regenera as baselines e as sobe como artefato para o autor commitar e um mantenedor aprovar (uma baseline
 # regenerada só prova que nada mudou desde que foi tirada, não que está certa). Tudo roda na imagem oficial do
 # Playwright pinada por digest, com a versão da imagem igual à do lockfile: baselines comparam pixels, e fontes e
-# navegador precisam ser os mesmos em toda execução. Se as versões divergirem, o Playwright falha ao não achar o
-# navegador da sua versão, e a imagem é trocada junto com o lockfile.
+# navegador precisam ser os mesmos em toda execução. O job `image` lê a versão do `@playwright/test` no
+# `pnpm-lock.yaml` da raiz e resolve o digest de `mcr.microsoft.com/playwright:vX.Y.Z-noble` no registry, para que
+# um bump do pacote não deixe a imagem para trás. `playwright-image` é o override: quem quer o digest revisado no
+# código o passa, na mesma versão do lockfile (versões diferentes falham antes de o Playwright não achar o navegador).
 #
 # Permissões que o caller concede: contents: read.
 name: visual-regression
@@ -33,20 +35,93 @@ on:
         type: string
         default: visual/__screenshots__
       playwright-image:
-        description: Imagem oficial do Playwright, pinada por digest, na versão do lockfile
+        description: Vazio = resolvida pelo lockfile; preenchido = override pinado por digest, na mesma versão do lockfile
         type: string
-        default: mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
+        default: ""
 
 permissions: {}
 
 jobs:
-  visual:
-    name: ${{ inputs.mode == 'update' && 'Regenerar as baselines' || 'Comparar com as baselines' }}
+  image:
+    name: Imagem do Playwright
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      image: ${{ steps.resolve.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: /pnpm-lock.yaml
+          sparse-checkout-cone-mode: false
+      - name: Resolver a imagem pelo lockfile
+        id: resolve
+        env:
+          OVERRIDE: ${{ inputs.playwright-image }}
+        run: |
+          set -euo pipefail
+          # Só as chaves da seção packages: (uma chave igual em overrides: não é versão instalada).
+          versions=""
+          if [ -f pnpm-lock.yaml ]; then
+            versions=$(LC_ALL=C sed -nE "/^packages:/,/^[A-Za-z]/ s|^  '?/?@playwright/test@([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*)['(:].*|\1|p" pnpm-lock.yaml | LC_ALL=C sort -u)
+          fi
+          count=$(printf '%s' "$versions" | grep -c . || true)
+          list=$(printf '%s' "$versions" | paste -sd, -)
+
+          if [ -n "$OVERRIDE" ]; then
+            if ! [[ "$OVERRIDE" =~ ^[A-Za-z0-9./_:-]+:v([0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._-]*)@sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::playwright-image precisa ser <imagem>:vX.Y.Z-<base>@sha256:<digest>, pinada por digest"
+              exit 1
+            fi
+            tag="${BASH_REMATCH[1]}"
+            if [ "$count" -eq 0 ]; then
+              echo "::warning::playwright-image não foi conferida: o pnpm-lock.yaml da raiz não tem @playwright/test"
+            else
+              match=""
+              while IFS= read -r v; do
+                if [ "$tag" = "$v" ] || [[ "$tag" == "$v"-* ]]; then match="$v"; fi
+              done <<< "$versions"
+              if [ -z "$match" ]; then
+                echo "::error::playwright-image é v$tag, o lockfile tem @playwright/test $list: suba os dois juntos"
+                exit 1
+              fi
+            fi
+            image="$OVERRIDE"
+            origin="override playwright-image"
+          else
+            if [ "$count" -ne 1 ]; then
+              echo "::error::o pnpm-lock.yaml da raiz tem $count versões de @playwright/test (${list:-nenhuma}; precisa de uma só): passe playwright-image"
+              exit 1
+            fi
+            ref="mcr.microsoft.com/playwright:v${versions}-noble"
+            if ! digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}'); then
+              echo "::error::não foi possível resolver $ref no registry: confira a versão ou passe playwright-image"
+              exit 1
+            fi
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::o registry não devolveu um digest para $ref"
+              exit 1
+            fi
+            image="$ref@$digest"
+            origin="resolvida pelo lockfile, @playwright/test $versions"
+          fi
+
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Imagem do Playwright"
+            echo
+            echo "\`$image\` ($origin)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  visual:
+    name: ${{ inputs.mode == 'update' && 'Regenerar as baselines' || 'Comparar com as baselines' }}
+    runs-on: ubuntu-latest
+    needs: image
+    permissions:
+      contents: read
     container:
-      image: ${{ inputs.playwright-image }}
+      image: ${{ needs.image.outputs.image }}
     env:
       WD: ${{ inputs.working-directory }}
     steps:

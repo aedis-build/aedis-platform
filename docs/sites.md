@@ -467,8 +467,17 @@ jobs:
       mode: update
 ```
 
-A versão da imagem (`playwright-image`) acompanha a do `@playwright/test` no lockfile: quando uma sobe, a outra sobe
-no mesmo commit, e as baselines são regeneradas.
+A imagem vem do lockfile: o reutilizável lê a versão do `@playwright/test` no `pnpm-lock.yaml` da raiz e resolve o
+digest de `mcr.microsoft.com/playwright:vX.Y.Z-noble` a cada execução, então um bump do pacote já traz a imagem certa
+(as baselines continuam sendo regeneradas pelo rótulo). `playwright-image` é o override, pinado por digest, para quem
+quer o digest revisado no código, no formato `<imagem>:vX.Y.Z-<base>@sha256:<digest>`: ele precisa estar na versão
+do lockfile, e o job falha dizendo qual subir quando as duas divergem. Sem `pnpm-lock.yaml` na raiz, ou com mais de
+uma versão do `@playwright/test` nele, o override é obrigatório: com várias versões ele precisa bater com uma delas,
+e sem nenhuma ele é aceito com um aviso, sem conferência.
+
+O job `Imagem do Playwright` roda antes da comparação, e quando ele falha a comparação fica como pulada. Um
+repositório que exige o check da comparação no ruleset precisa exigir também o `Imagem do Playwright`, porque um
+check pulado conta como aprovado.
 
 
 ## 8. Corte de release: `release-cut.yml`
