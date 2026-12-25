@@ -5,6 +5,7 @@
   "packageManager": "pnpm@10.34.6",
   "scripts": {
     "dev": "next dev",
+    "dev:cdn": "node --experimental-strip-types scripts/cdn-proxy.ts",
     "build": "next build && node scripts/standalone.mjs",
     "start": "PORT=8080 HOSTNAME=0.0.0.0 node .next/standalone/server.js",
     "typecheck": "tsc --noEmit",

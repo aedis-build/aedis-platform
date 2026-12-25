@@ -5,6 +5,7 @@
   "packageManager": "pnpm@10.34.6",
   "scripts": {
     "dev": "next dev",
+    "dev:cdn": "node --experimental-strip-types scripts/cdn-proxy.ts",
     "build": "next build",
     "build:worker": "opennextjs-cloudflare build",
     "start": "wrangler dev --ip 127.0.0.1 --port 8080",
