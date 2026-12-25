@@ -208,6 +208,468 @@ rules:
       - pattern-not-inside: |
           if (<... $E.IsDevelopment() ...>) { ... }
 
+  - id: aedis.process-start-tainted
+    languages: [csharp]
+    severity: ERROR
+    mode: taint
+    message: "Entrada da requisição chega a Process.Start ou ProcessStartInfo: quem chama escolhe o programa ou os argumentos (injeção de comando). Não monte comando com entrada externa; escolha o valor numa lista fixa."
+    metadata: { category: security, cwe: "CWE-78", owasp: "A03:2021", aedis-control: PLT-13 }
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: Request.$MEMBER
+              - pattern: $CTX.Request.$MEMBER
+              - pattern: (HttpRequest $REQ).$MEMBER
+          - metavariable-regex:
+              metavariable: $MEMBER
+              regex: ^(Query|Form|RouteValues|Headers|Cookies|Body)$
+      - pattern: (IFormFile $FILE).FileName
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  $RET $METHOD(..., [$ATTR] $TYPE $PARAM, ...) { ... }
+              - pattern: |
+                  $RET $METHOD(..., [$ATTR(...)] $TYPE $PARAM, ...) { ... }
+              - pattern: (..., [$ATTR] $TYPE $PARAM, ...) => $BODY
+              - pattern: (..., [$ATTR(...)] $TYPE $PARAM, ...) => $BODY
+              - pattern: "(..., [$ATTR] $TYPE $PARAM, ...) => { ... }"
+              - pattern: "(..., [$ATTR(...)] $TYPE $PARAM, ...) => { ... }"
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(Microsoft\.AspNetCore\.Mvc\.)?From(Query|Route|Form|Body|Header)$
+          - focus-metavariable: $PARAM
+    pattern-sinks:
+      - pattern: Process.Start(...)
+      - pattern: System.Diagnostics.Process.Start(...)
+      - pattern: new ProcessStartInfo(...)
+      - pattern: new System.Diagnostics.ProcessStartInfo(...)
+      - pattern: ProcessStartInfo $INFO = new(...);
+      - pattern: System.Diagnostics.ProcessStartInfo $INFO = new(...);
+      - patterns:
+          - pattern-either:
+              - pattern: (ProcessStartInfo $INFO).$PROP = $VALUE
+              - pattern: (System.Diagnostics.ProcessStartInfo $INFO).$PROP = $VALUE
+              - pattern: $PROCESS.StartInfo.$PROP = $VALUE
+          - metavariable-regex:
+              metavariable: $PROP
+              regex: ^(FileName|Arguments)$
+          - focus-metavariable: $VALUE
+      - patterns:
+          - pattern-either:
+              - pattern-inside: new ProcessStartInfo { ... }
+              - pattern-inside: new ProcessStartInfo(...) { ... }
+              - pattern-inside: new System.Diagnostics.ProcessStartInfo { ... }
+              - pattern-inside: new System.Diagnostics.ProcessStartInfo(...) { ... }
+              - pattern-inside: ProcessStartInfo $INFO = new() { ... };
+              - pattern-inside: ProcessStartInfo $INFO = new(...) { ... };
+              - pattern-inside: System.Diagnostics.ProcessStartInfo $INFO = new() { ... };
+              - pattern-inside: System.Diagnostics.ProcessStartInfo $INFO = new(...) { ... };
+              - pattern-inside: "StartInfo = { ... }"
+              - pattern-inside: "StartInfo = new() { ... }"
+              - pattern-inside: "StartInfo = new(...) { ... }"
+          - pattern: $PROP = $VALUE
+          - metavariable-regex:
+              metavariable: $PROP
+              regex: ^(FileName|Arguments)$
+          - focus-metavariable: $VALUE
+
+  - id: aedis.path-traversal
+    languages: [csharp]
+    severity: ERROR
+    mode: taint
+    message: "Entrada da requisição chega a um caminho de arquivo: com ../ quem chama lê ou grava fora da pasta (path traversal). Use Path.GetFileName na entrada, ou resolva com Path.GetFullPath e só use o caminho resolvido dentro de um if que confere StartsWith com a pasta base terminada em Path.DirectorySeparatorChar, com StringComparison.Ordinal."
+    metadata: { category: security, cwe: "CWE-22", owasp: "A01:2021", aedis-control: PLT-13 }
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: Request.$MEMBER
+              - pattern: $CTX.Request.$MEMBER
+              - pattern: (HttpRequest $REQ).$MEMBER
+          - metavariable-regex:
+              metavariable: $MEMBER
+              regex: ^(Query|Form|RouteValues|Headers|Cookies|Body)$
+      - pattern: (IFormFile $FILE).FileName
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  $RET $METHOD(..., [$ATTR] $TYPE $PARAM, ...) { ... }
+              - pattern: |
+                  $RET $METHOD(..., [$ATTR(...)] $TYPE $PARAM, ...) { ... }
+              - pattern: (..., [$ATTR] $TYPE $PARAM, ...) => $BODY
+              - pattern: (..., [$ATTR(...)] $TYPE $PARAM, ...) => $BODY
+              - pattern: "(..., [$ATTR] $TYPE $PARAM, ...) => { ... }"
+              - pattern: "(..., [$ATTR(...)] $TYPE $PARAM, ...) => { ... }"
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(Microsoft\.AspNetCore\.Mvc\.)?From(Query|Route|Form|Body|Header)$
+          - focus-metavariable: $PARAM
+    pattern-sanitizers:
+      - pattern: Path.GetFileName(...)
+      - pattern: System.IO.Path.GetFileName(...)
+      # A conferência de prefixo: o caminho resolvido por Path.GetFullPath deixa de ser entrada externa dentro do if que
+      # confere StartsWith nele, sem negação. Antes do if, depois dele e com outra variável, continua marcado. O ramo
+      # else do mesmo if e uma condição com || não são distinguidos.
+      - patterns:
+          - pattern-inside: |
+              var $FULL = $GP.GetFullPath(...);
+              ...
+          - pattern-inside: |
+              if (<... $FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... !$FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... $FULL.StartsWith(...) == false ...>) ...
+          - pattern: $FULL
+      - patterns:
+          - pattern-inside: |
+              $FULL = $GP.GetFullPath(...);
+              ...
+          - pattern-inside: |
+              if (<... $FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... !$FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... $FULL.StartsWith(...) == false ...>) ...
+          - pattern: $FULL
+      - patterns:
+          - pattern-inside: |
+              $GT $FULL = $GP.GetFullPath(...);
+              ...
+          - pattern-inside: |
+              if (<... $FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... !$FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... $FULL.StartsWith(...) == false ...>) ...
+          - pattern: $FULL
+      - patterns:
+          - pattern-inside: |
+              if (<... $GP.GetFullPath($CHECKED).StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... !$GP.GetFullPath($CHECKED).StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              if (<... $GP.GetFullPath($CHECKED).StartsWith(...) == false ...>) ...
+          - pattern: $CHECKED
+    pattern-sinks:
+      # Path.Combine: marcado sempre, menos quando é o argumento do Path.GetFullPath que um if confere.
+      - patterns:
+          - pattern: $PC.Combine(...)
+          - metavariable-regex:
+              metavariable: $PC
+              regex: ^(System\.IO\.)?Path$
+          - pattern-not-inside: $GP.GetFullPath(...)
+      - patterns:
+          - pattern: $PC.Combine(...)
+          - metavariable-regex:
+              metavariable: $PC
+              regex: ^(System\.IO\.)?Path$
+          - pattern-inside: $GP.GetFullPath(...)
+          - pattern-not-inside: |
+              if (<... $GP.GetFullPath(...).StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              var $FULL = $GP.GetFullPath(...);
+              ...
+              if (<... $FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              $FULL = $GP.GetFullPath(...);
+              ...
+              if (<... $FULL.StartsWith(...) ...>) ...
+          - pattern-not-inside: |
+              $GT $FULL = $GP.GetFullPath(...);
+              ...
+              if (<... $FULL.StartsWith(...) ...>) ...
+      # File.*, Directory.*, FileStream e FileInfo: só o argumento de caminho ($P) é destino, não o conteúdo.
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $IO.$OP($P, ...)
+                  - metavariable-regex:
+                      metavariable: $IO
+                      regex: ^(System\.IO\.)?(File|Directory)$
+              - patterns:
+                  - pattern: $IO.$OP($FROM, $P, ...)
+                  - metavariable-regex:
+                      metavariable: $IO
+                      regex: ^(System\.IO\.)?(File|Directory)$
+                  - metavariable-regex:
+                      metavariable: $OP
+                      regex: ^(Copy|Move|Replace)$
+              - patterns:
+                  - pattern: new $IO($P, ...)
+                  - metavariable-regex:
+                      metavariable: $IO
+                      regex: ^(System\.IO\.)?(FileStream|FileInfo)$
+          - focus-metavariable: $P
+
+  - id: aedis.zip-slip
+    languages: [csharp]
+    severity: ERROR
+    message: "Entrada de zip gravada num caminho montado com o nome dela ($ENTRY.$NAME): um nome com ../ grava fora da pasta de destino (zip slip). Resolva com Path.GetFullPath e só extraia dentro de um if que confere StartsWith com a pasta de destino terminada em Path.DirectorySeparatorChar, com StringComparison.Ordinal, ou use ZipFile.ExtractToDirectory."
+    metadata: { category: security, cwe: "CWE-22", owasp: "A01:2021", aedis-control: PLT-13 }
+    patterns:
+      # Com o caminho numa variável, só vale a conferência dela mesma, sem negação: dentro de if ($DEST.StartsWith(...)) com
+      # $DEST vindo de Path.GetFullPath, ou de if (Path.GetFullPath($DEST).StartsWith(...)). Caminho montado na própria
+      # chamada não tem conferência possível. O ramo else do mesmo if e uma condição com || não são distinguidos.
+      - pattern-either:
+          # ExtractToFile e ExtractToFileAsync já dizem que $ENTRY é entrada de zip.
+          - patterns:
+              - pattern: $ENTRY.$EXTRACT(<... $PC.Combine(..., $ENTRY.$NAME) ...>, ...)
+              - metavariable-regex:
+                  metavariable: $EXTRACT
+                  regex: ^ExtractToFile(Async)?$
+          - patterns:
+              - pattern: $ENTRY.$EXTRACT($DEST, ...)
+              - metavariable-regex:
+                  metavariable: $EXTRACT
+                  regex: ^ExtractToFile(Async)?$
+              - pattern-either:
+                  - pattern-inside: |
+                      var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+              - pattern-not-inside: |
+                  if (<... $DEST.StartsWith(...) ...>) ...
+              - pattern-not-inside: |
+                  if (<... $GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+          - patterns:
+              - pattern: $ENTRY.$EXTRACT($DEST, ...)
+              - metavariable-regex:
+                  metavariable: $EXTRACT
+                  regex: ^ExtractToFile(Async)?$
+              - pattern-either:
+                  - pattern-inside: |
+                      var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+              - pattern-either:
+                  - pattern-inside: |
+                      if (<... !$DEST.StartsWith(...) ...>) ...
+                  - pattern-inside: |
+                      if (<... $DEST.StartsWith(...) == false ...>) ...
+                  - pattern-inside: |
+                      if (<... !$GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+                  - pattern-inside: |
+                      if (<... $GP.GetFullPath($DEST).StartsWith(...) == false ...>) ...
+          - patterns:
+              - pattern: $ENTRY.$EXTRACT($DEST, ...)
+              - metavariable-regex:
+                  metavariable: $EXTRACT
+                  regex: ^ExtractToFile(Async)?$
+              - pattern-either:
+                  - pattern-inside: |
+                      var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+                  - pattern-inside: |
+                      $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                      ...
+              - pattern-inside: |
+                  if (<... $DEST.StartsWith(...) ...>) ...
+              - pattern-not-inside: |
+                  var $DEST = $GP.GetFullPath(...);
+                  ...
+              - pattern-not-inside: |
+                  $DEST = $GP.GetFullPath(...);
+                  ...
+              - pattern-not-inside: |
+                  $DT $DEST = $GP.GetFullPath(...);
+                  ...
+          # File.* e FileStream: só quando $ENTRY é entrada de zip (laço sobre .Entries ou parâmetro ZipArchiveEntry).
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      foreach (var $ENTRY in <... $ZIP.Entries ...>) ...
+                  - pattern-inside: |
+                      foreach ($ET $ENTRY in <... $ZIP.Entries ...>) ...
+                  - pattern-inside: |
+                      $RET $METHOD(..., ZipArchiveEntry $ENTRY, ...) { ... }
+              - pattern-either:
+                  - patterns:
+                      - pattern: $IO.$WRITE(<... $PC.Combine(..., $ENTRY.$NAME) ...>, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?File$
+                      - metavariable-regex:
+                          metavariable: $WRITE
+                          regex: ^(Create|CreateText|OpenWrite|Open|Write\w*|Append\w*)$
+                  - patterns:
+                      - pattern: new $IO(<... $PC.Combine(..., $ENTRY.$NAME) ...>, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?FileStream$
+                  - patterns:
+                      - pattern: $IO.$WRITE($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?File$
+                      - metavariable-regex:
+                          metavariable: $WRITE
+                          regex: ^(Create|CreateText|OpenWrite|Open|Write\w*|Append\w*)$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-not-inside: |
+                          if (<... $DEST.StartsWith(...) ...>) ...
+                      - pattern-not-inside: |
+                          if (<... $GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+                  - patterns:
+                      - pattern: $IO.$WRITE($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?File$
+                      - metavariable-regex:
+                          metavariable: $WRITE
+                          regex: ^(Create|CreateText|OpenWrite|Open|Write\w*|Append\w*)$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-either:
+                          - pattern-inside: |
+                              if (<... !$DEST.StartsWith(...) ...>) ...
+                          - pattern-inside: |
+                              if (<... $DEST.StartsWith(...) == false ...>) ...
+                          - pattern-inside: |
+                              if (<... !$GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+                          - pattern-inside: |
+                              if (<... $GP.GetFullPath($DEST).StartsWith(...) == false ...>) ...
+                  - patterns:
+                      - pattern: $IO.$WRITE($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?File$
+                      - metavariable-regex:
+                          metavariable: $WRITE
+                          regex: ^(Create|CreateText|OpenWrite|Open|Write\w*|Append\w*)$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-inside: |
+                          if (<... $DEST.StartsWith(...) ...>) ...
+                      - pattern-not-inside: |
+                          var $DEST = $GP.GetFullPath(...);
+                          ...
+                      - pattern-not-inside: |
+                          $DEST = $GP.GetFullPath(...);
+                          ...
+                      - pattern-not-inside: |
+                          $DT $DEST = $GP.GetFullPath(...);
+                          ...
+                  - patterns:
+                      - pattern: new $IO($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?FileStream$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-not-inside: |
+                          if (<... $DEST.StartsWith(...) ...>) ...
+                      - pattern-not-inside: |
+                          if (<... $GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+                  - patterns:
+                      - pattern: new $IO($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?FileStream$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-either:
+                          - pattern-inside: |
+                              if (<... !$DEST.StartsWith(...) ...>) ...
+                          - pattern-inside: |
+                              if (<... $DEST.StartsWith(...) == false ...>) ...
+                          - pattern-inside: |
+                              if (<... !$GP.GetFullPath($DEST).StartsWith(...) ...>) ...
+                          - pattern-inside: |
+                              if (<... $GP.GetFullPath($DEST).StartsWith(...) == false ...>) ...
+                  - patterns:
+                      - pattern: new $IO($DEST, ...)
+                      - metavariable-regex:
+                          metavariable: $IO
+                          regex: ^(System\.IO\.)?FileStream$
+                      - pattern-either:
+                          - pattern-inside: |
+                              var $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                          - pattern-inside: |
+                              $DT $DEST = <... $PC.Combine(..., $ENTRY.$NAME) ...>;
+                              ...
+                      - pattern-inside: |
+                          if (<... $DEST.StartsWith(...) ...>) ...
+                      - pattern-not-inside: |
+                          var $DEST = $GP.GetFullPath(...);
+                          ...
+                      - pattern-not-inside: |
+                          $DEST = $GP.GetFullPath(...);
+                          ...
+                      - pattern-not-inside: |
+                          $DT $DEST = $GP.GetFullPath(...);
+                          ...
+      - metavariable-regex:
+          metavariable: $PC
+          regex: ^(System\.IO\.)?Path$
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: ^(FullName|Name)$
+
+  - id: aedis.xxe
+    languages: [csharp]
+    severity: ERROR
+    message: "Processamento de DTD ou resolver de URL ligado no leitor de XML: um XML externo lê arquivos do servidor ou faz requisições por ele (XXE). O padrão do .NET já é seguro; remova o override."
+    metadata: { category: security, cwe: "CWE-611", owasp: "A05:2021", aedis-control: PLT-13 }
+    pattern-regex: '(?m)^(?![ \t]*//).*\b(?:DtdProcessing\s*=\s*(?:[\w.]+\.)?DtdProcessing\.Parse\b|XmlResolver\s*=\s*new\s+(?:[\w.]+\.)?XmlUrlResolver\b|ProhibitDtd\s*=\s*false\b)'
+
   - id: aedis.eval
     languages: [typescript, javascript]
     severity: ERROR
