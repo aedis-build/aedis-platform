@@ -150,7 +150,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
@@ -185,7 +185,7 @@ jobs:
         with:
           name: coverage-summary
           path: coverage-summary
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           files: ${{ inputs.language == 'node' && format('coverage-summary/{0}', inputs.coverage-reports) || 'coverage-summary/coverage/Cobertura.xml' }}
@@ -218,12 +218,12 @@ jobs:
         if: inputs.language == 'dotnet'
         with:
           dotnet-version: ${{ inputs.dotnet-version }}
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ inputs.language == 'node' && 'javascript-typescript' || 'csharp' }}
           build-mode: ${{ inputs.language == 'node' && 'none' || 'autobuild' }}
           queries: ${{ inputs.codeql-queries }}
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   reuse:
     name: REUSE
@@ -277,7 +277,7 @@ jobs:
           dotnet-version: ${{ inputs.dotnet-version }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: inputs.language == 'node'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: inputs.language == 'node'
         with:
           node-version: ${{ inputs.node-version }}
